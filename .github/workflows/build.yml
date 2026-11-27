@@ -4,36 +4,49 @@
 # Release con el .rbf.
 #
 # - push / pull request: compila y sube el resultado (pestana Actions).
-#   En la rama main compila TS2068 (DE10-Nano); en la rama ch96, TS2068_ch96
-#   (Chameleon96). Las etiquetas v* compilan TS2068.
+# - push a main: ademas guarda el RBF en releases/ con un commit.
 # - Lanzar a mano: Actions > Build > Run workflow.
 # - Release: git tag v1.0 && git push origin v1.0
+# - Solo se ejecuta en shaeon/TS2068_MiSTer. El repositorio de la Chameleon96
+#   (shaeon/TS2068_MiSTer_ch96) se sincroniza con este y lleva este mismo
+#   fichero sin cambios, pero alli compila su propio workflow (build_ch96.yml).
+#
+# Node.js: GitHub ha retirado Node 20 en los runners. Todas las acciones van en
+# versiones que ya funcionan con Node 24 (checkout@v6, upload-artifact@v6,
+# action-gh-release@v3) y FORCE_JAVASCRIPT_ACTIONS_TO_NODE24 obliga a usar
+# Node 24 con cualquier otra, para que no salga el aviso de Node 20.
 
 name: Build
 
 on:
   push:
-    branches: [main, ch96]
+    branches: [main]
     tags: ['v*']
     paths-ignore:
       - '**.md'
       - 'releases/**'
+      - 'docs/**'
+      - 'sim/**'
+      - 'tools/**'
   pull_request:
-    branches: [main, ch96]
+    branches: [main]
     paths-ignore:
       - '**.md'
       - 'releases/**'
+      - 'docs/**'
+      - 'sim/**'
+      - 'tools/**'
   workflow_dispatch:
 
 permissions:
   contents: write          # para crear la Release en las etiquetas v*
 
-# Revision de Quartus segun la rama (en un pull request, la rama de destino)
 env:
-  REV: ${{ (github.base_ref || github.ref_name) == 'ch96' && 'TS2068_ch96' || 'TS2068' }}
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build:
+    if: github.repository == 'shaeon/TS2068_MiSTer'
     runs-on: ubuntu-latest
     timeout-minutes: 150
 
@@ -48,7 +61,7 @@ jobs:
 
       # el core de Kyp es un submodulo (rtl/ts2068, con el T80 anidado)
       - name: Descargar el repositorio con los submodulos
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           submodules: recursive
 
@@ -59,17 +72,30 @@ jobs:
       - name: Compilar
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE":/build -w /build raetro/quartus:17.0 \
-            quartus_sh --flow compile "$REV"
+            quartus_sh --flow compile TS2068
+
+      # Si falla, saca los errores de Quartus como anotaciones y en el resumen
+      - name: Errores de Quartus
+        if: failure()
+        run: |
+          ERR=$(cat output_files/TS2068.*.rpt 2>/dev/null | grep -E '^(Error|Critical Warning) \(' | sort -u | head -40)
+          {
+            echo "## Errores de Quartus"
+            echo '```'
+            echo "${ERR:-No hay informes: mira el log del paso Compilar}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$ERR" | grep '^Error' | head -10 | while read -r l; do echo "::error title=Quartus::$l"; done
 
       # Resumen de tiempos en la pagina de la ejecucion; aviso si alguna
       # holgura es negativa (no para la compilacion: el .rbf sale igual)
       - name: Resumen de tiempos
         if: always()
         run: |
-          STA=output_files/$REV.sta.rpt
+          STA=output_files/TS2068.sta.rpt
           [ -f "$STA" ] || { echo "No hay informe de tiempos" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           {
-            echo "## $REV - tiempos (modelo lento)"
+            echo "## Tiempos (modelo lento)"
             echo '```'
             for s in "Setup Summary" "Hold Summary" "Recovery Summary" "Removal Summary"; do
               echo "== $s"
@@ -78,7 +104,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if sed -n '/Setup Summary/,/Removal Summary/p' "$STA" | grep -qE ';[[:space:]]*-[0-9]+\.[0-9]+[[:space:]]*;'; then
-            echo "::warning title=Tiempos::Hay holguras negativas: revisa $REV.sta.rpt"
+            echo "::warning title=Tiempos::Hay holguras negativas: revisa TS2068.sta.rpt"
           fi
 
       - name: Preparar el resultado
@@ -86,23 +112,43 @@ jobs:
         run: |
           mkdir -p dist
           DATE=$(date -u +%Y%m%d)
-          [ -f output_files/$REV.rbf ] && cp output_files/$REV.rbf "dist/${REV}_${DATE}.rbf"
+          [ -f output_files/TS2068.rbf ] && cp output_files/TS2068.rbf "dist/TS2068_${DATE}.rbf"
           for r in map fit sta flow asm; do
-            [ -f output_files/$REV.$r.rpt ] && cp output_files/$REV.$r.rpt dist/
+            [ -f output_files/TS2068.$r.rpt ] && cp output_files/TS2068.$r.rpt dist/
           done
           ls -la dist
 
       - name: Subir el resultado
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: ${{ env.REV }}-${{ github.sha }}
+          name: TS2068-${{ github.sha }}
           path: dist/
           retention-days: 30
 
+      # En cada push a main el RBF nuevo se guarda tambien en releases/ con un commit
+      # a nombre del autor del repo. Ese commit solo toca releases/, que esta en
+      # paths-ignore, asi que no vuelve a lanzar la compilacion.
+      - name: Guardar el RBF en releases/
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          ls dist/TS2068_*.rbf >/dev/null 2>&1 || { echo "No hay RBF"; exit 1; }
+          mkdir -p releases
+          cp dist/TS2068_*.rbf releases/
+          git config user.name  "Shaeon (Carlos Palmero)"
+          git config user.email "shaeon@users.noreply.github.com"
+          git add releases/
+          if git diff --cached --quiet; then echo "El RBF ya estaba"; exit 0; fi
+          git commit -m "releases: $(ls dist/TS2068_*.rbf | xargs -n1 basename)"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
+
       - name: Crear la Release (etiquetas v*)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          files: dist/${{ env.REV }}_*.rbf
+          files: dist/TS2068_*.rbf
           generate_release_notes: true

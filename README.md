@@ -90,8 +90,13 @@ leaves the RBF in `releases/`.
 
 GitHub Actions (`.github/workflows/build.yml`) compiles the core on every push
 with Quartus 17.0 (`raetro/quartus:17.0` Docker image) and keeps the `.rbf` and
-the reports as an artifact in the *Actions* tab. Pushing a `v*` tag also
-creates a Release with the `.rbf`.
+the reports as an artifact in the *Actions* tab. On pushes to `main` it also
+commits the RBF to `releases/`. Pushing a `v*` tag creates a Release with the
+`.rbf`.
+
+The **Chameleon96** version is in
+[shaeon/TS2068_MiSTer_ch96](https://github.com/shaeon/TS2068_MiSTer_ch96), which
+is synchronised with this repository every night.
 
 To update Kyp's core: `git -C rtl/ts2068 pull` and commit the new submodule
 pointer.

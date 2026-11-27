@@ -7,6 +7,8 @@
 # las rutas internas del T80 tienen al menos 2 ciclos. Solo se relajan las
 # rutas de T80 a T80; las entradas y salidas del procesador quedan a 1 ciclo.
 # ----------------------------------------------------------------------------
-set t80 [get_keepers {emu|ts|cpu|Cpu|*}]
+# El * inicial hace que valga con sys_top como raiz (DE10-Nano) y dentro de ch96_top
+# (Chameleon96, donde la ruta es sys_top|emu|...).
+set t80 [get_keepers {*emu|ts|cpu|Cpu|*}]
 set_multicycle_path -from $t80 -to $t80 -setup 2
 set_multicycle_path -from $t80 -to $t80 -hold 1
